@@ -42,6 +42,7 @@
       var tab = document.querySelector('.tab[data-tab="' + sec.getAttribute('data-tab-link') + '"]');
       if(tab && items.length) tab.classList.toggle('done-tab', done === items.length && done > 0);
     }
+    calRefresh();
   }
 
   var tabs = [].slice.call(document.querySelectorAll('.tab'));
@@ -574,7 +575,7 @@
   var toastT = null;
 
   function lockPage(){
-    var on = (sh && !sh.hidden) || (qrEl && !qrEl.hidden) || (qrvEl && !qrvEl.hidden) || (ivvEl && !ivvEl.hidden);
+    var on = (sh && !sh.hidden) || (qrEl && !qrEl.hidden) || (qrvEl && !qrvEl.hidden) || (ivvEl && !ivvEl.hidden) || (calEl && !calEl.hidden);
     document.documentElement.classList.toggle('lock', !!on);
   }
 
@@ -1120,8 +1121,275 @@
     });
   }
 
+  /* ==================== 미니 캘린더 팝업 (이 날 핵심 브리핑 뷰) ====================
+     여행 기간(12/8~11) 일정은 따로 박아 두지 않고, 메인 1~4일차 DOM(.tl .item — 노션 동기화가 그려 놓은 것)을
+     그대로 읽어서 압축한다. 노션이 바뀌어 앱이 다시 그려지면 팝업 내용도 같이 바뀐다. */
+  var CAL_YEAR = 2026, CAL_MONTH = 12;
+  var CAL_TRIP = {'2026-12-08':1, '2026-12-09':2, '2026-12-10':3, '2026-12-11':4};
+  var CAL_SUB = {1:'오사카 도착 · 신세카이', 2:'오사카성 · 우메다 · 도톤보리', 3:'교토 · 아라시야마', 4:'고베공항 출국'};
+  var CAL_BAR = {'전철':'trans', '항공':'trans', '식사':'meal', '간식':'snack', '명소':'sight', '쇼핑':'shop', '숙소':'stay', '클리닉':'clinic'};
+  var CAL_SCR = {'항공':60, '클리닉':60, '식사':45, '명소':40, '간식':20, '쇼핑':15, '숙소':25};
+  /* 잔일정 — 전철 이동·기상·귀가·편의점·휴식은 압축해서 빼기 */
+  var CAL_SKIP = /편의점|기상|귀가|짐 정리|숙소 간단 아침|휴식/;
+  /* 12/8~11 바깥의 사전 일정 — 1~4일차 일정표에 없는, 여행과 직접 관련된 것만 적는다 (탭·카드로 바로 이동)
+     개인 학업·사적인 일정은 이 앱(송이 님과 공유)에 넣지 않는다. */
+  var CAL_PRE = {
+    '2026-12-05': [
+      {tm:'18:00 전', tx:'MR.T 닛폰바시 47 최종 확정 · 무료취소 마감', tab:'prep', key:'osaka_prep_p04', tag:'마감'}
+    ],
+    '2026-12-07': [
+      {tm:'09:55', tx:'이스타 사전 체크인 · 좌석 선택', tab:'prep', key:'osaka_prep_p02', tag:'체크인'},
+      {tm:'', tx:'eSIM 설치 · Suica 충전', tab:'prep', key:'osaka_prep_p03'}
+    ]
+  };
+  var CAL_PRE_SUB = {'2026-12-05':'숙소 마감', '2026-12-07':'출국 준비'};
+  var CAL_PRE_TIP = {'2026-12-05':'여권(사전 온라인 체크인용)', '2026-12-07':'여권 원본 · 충전 잔액 확인'};
+  /* 예약별 무료취소 마감 — 여행 기간(12/8~11) 안에 끝나는 마감은 그날 요약 맨 위에 고정으로 적는다.
+     (탭을 누르면 그 예약 카드로 바로 이동)  숙소 12/5 18:00 은 위 CAL_PRE 에 있다.
+       · 이사리비 12/9 18:00 예약 → 변경·취소 12/9 00:00까지(= 12/8 밤 자정)
+       · 쿄 우나와 12/10 13:00 → 당일 05:59까지 무료취소(시스템 이용료 880엔 제외) */
+  var CAL_DL = {
+    '2026-12-08': [
+      {tm:'~24:00', tx:'리키마루 로바타야키(이사리비) 무료취소 마감', tab:'2', key:'osaka_done_d6f526ad-ee2c-83e9-987f-815160563e39'}
+    ],
+    '2026-12-10': [
+      {tm:'~05:59', tx:'쿄 우나와 무료취소 마감 (880엔 제외)', tab:'3', key:'osaka_done_424526ad-ee2c-804e-9222-e94ff4ab4aeb'}
+    ]
+  };
+
+  var calEl = document.getElementById('cal'), calGrid = document.getElementById('calGrid'),
+      calSum = document.getElementById('calSum'), calBg = document.getElementById('calbg'),
+      calCloseBtn = document.getElementById('calx'), calBtn = document.getElementById('calBtn');
+  var calSel = '';
+
+  function calPad(n){ return ('0' + n).slice(-2); }
+  function calK(d){ return d.getFullYear() + '-' + calPad(d.getMonth() + 1) + '-' + calPad(d.getDate()); }
+  function calDow(k){ return ['일','월','화','수','목','금','토'][new Date(k + 'T00:00:00').getDay()]; }
+  function calLabel(k){ return Number(k.slice(5, 7)) + '/' + Number(k.slice(8, 10)); }
+  function calIsDate(k){ return /^2026-12-(0[1-9]|[12][0-9]|3[01])$/.test(k); }
+  function calToday(k){ return k === calK(new Date()); }
+
+  /* 일차 진행률 — 메인 체크(.item.done · localStorage)를 그대로 센다 */
+  function calStat(day){
+    var p = document.querySelector('.panel[data-day="' + day + '"]');
+    if(!p) return {done:0, total:0};
+    return {done: p.querySelectorAll('.tl .item.done').length, total: p.querySelectorAll('.tl .item').length};
+  }
+
+  function calItems(day){
+    var p = document.querySelector('.panel[data-day="' + day + '"]'), out = [];
+    if(!p) return out;
+    var nodes = p.querySelectorAll('.tl .item');
+    for(var i = 0; i < nodes.length; i++){
+      var n = nodes[i];
+      var tEl = n.querySelector('.t'), tiEl = n.querySelector('.title'), bEl = n.querySelector('.ctop .badge');
+      var tx = tiEl ? tiEl.textContent.trim() : '';
+      var tm = tEl ? tEl.textContent.trim() : '';
+      var type = bEl ? bEl.textContent.trim() : '';
+      var tags = n.querySelectorAll('.ctop .tag'), resv = false, opt = false;
+      for(var j = 0; j < tags.length; j++){
+        var tv = tags[j].textContent || '';
+        if(tv.indexOf('예약') >= 0) resv = true;
+        if(tv.indexOf('선택') >= 0) opt = true;
+      }
+      if(!tx || CAL_SKIP.test(tx)) continue;
+      if(type === '전철' && !resv && tx.indexOf('공항') < 0) continue;   /* 단순 이동은 뺀다(라피트·공항 이동은 남김) */
+      if(type === '숙소' && !/체크인|체크아웃/.test(tx)) continue;
+      out.push({key:n.getAttribute('data-key') || '', tm:tm, tx:tx, type:type, resv:resv, opt:opt,
+                done:n.classList.contains('done')});
+    }
+    return out;
+  }
+
+  /* 예약 + 대표 일정 위주로 점수를 매겨 최대 5줄만, 보여 줄 때는 시간순 */
+  function calBrief(list){
+    var a = list.slice(0);
+    for(var i = 0; i < a.length; i++){
+      var s = CAL_SCR[a[i].type] || 10;
+      if(a[i].resv) s += 50;
+      if(a[i].opt) s -= 15;
+      a[i].sc = s;
+    }
+    a.sort(function(x, y){
+      if(y.sc !== x.sc) return y.sc - x.sc;
+      return x.tm < y.tm ? -1 : (x.tm > y.tm ? 1 : 0);
+    });
+    var pick = a.slice(0, 5);
+    pick.sort(function(x, y){ return x.tm < y.tm ? -1 : (x.tm > y.tm ? 1 : 0); });
+    return pick;
+  }
+
+  /* 그날 꼭 챙길 것 — 1~4일차 카드 제목·날씨 칩에서 뽑는다 */
+  function calTips(day){
+    var p = document.querySelector('.panel[data-day="' + day + '"]');
+    if(!p) return [];
+    var txt = '', i, titles = p.querySelectorAll('.tl .item .title');
+    for(i = 0; i < titles.length; i++) txt += ' ' + titles[i].textContent;
+    var tips = [];
+    if(/클리닉/.test(txt)){ tips.push('여권'); tips.push('보냉백·아이스팩'); }
+    else if(/돈키호테/.test(txt)) tips.push('여권(면세)');
+    if(day === 1) tips.push('eSIM 전환');
+    if(day === 4) tips.push('마운자로 기내 반입');
+    var w = p.querySelector('.chips .chip.w');
+    if(w && /비/.test(w.textContent || '')) tips.push('우산');
+    var out = [];
+    for(i = 0; i < tips.length; i++) if(out.indexOf(tips[i]) < 0) out.push(tips[i]);
+    return out.slice(0, 3);
+  }
+
+  function calRow(it, tab){
+    return '<button class="cal-it' + (it.done ? ' done' : '') + '" type="button" data-cal-tab="' + esc(tab) +
+      '" data-cal-key="' + esc(it.key) + '">' +
+      '<i class="cal-td" style="background:var(--bar-' + (CAL_BAR[it.type] || 'stay') + ')"></i>' +
+      '<span class="tm">' + esc(it.tm) + '</span>' +
+      '<span class="tx">' + esc(it.tx) + '</span>' +
+      (it.resv ? '<span class="tg">예약</span>' : '') + '</button>';
+  }
+  function calPreRow(it){
+    return '<button class="cal-it" type="button" data-cal-tab="' + esc(it.tab) +
+      '" data-cal-key="' + esc(it.key) + '">' +
+      '<i class="cal-td pre"></i>' +
+      '<span class="tm">' + esc(it.tm) + '</span>' +
+      '<span class="tx">' + esc(it.tx) + '</span>' +
+      (it.tag ? '<span class="tg">' + esc(it.tag) + '</span>' : '') + '</button>';
+  }
+  /* 무료취소 마감 줄 — 노란 바탕 + `마감` 태그, 누르면 그 예약 카드로 이동 */
+  function calDlRow(it){
+    return '<button class="cal-it dl" type="button" data-cal-tab="' + esc(it.tab) +
+      '" data-cal-key="' + esc(it.key) + '">' +
+      '<i class="cal-td dl"></i>' +
+      '<span class="tm">' + esc(it.tm) + '</span>' +
+      '<span class="tx">' + esc(it.tx) + '</span>' +
+      '<span class="tg">마감</span></button>';
+  }
+  function calRows(k){
+    var day = CAL_TRIP[k], pre = CAL_PRE[k], dl = CAL_DL[k], out = [];
+    if(dl) for(var x = 0; x < dl.length; x++) out.push(calDlRow(dl[x]));
+    if(day){
+      var pick = calBrief(calItems(day));
+      for(var i = 0; i < pick.length; i++) out.push(calRow(pick[i], String(day)));
+    } else if(pre){
+      for(var j = 0; j < pre.length; j++) out.push(calPreRow(pre[j]));
+    }
+    return out;
+  }
+
+  function calSummary(k){
+    if(!calSum) return;
+    var day = CAL_TRIP[k], pre = CAL_PRE[k];
+    var dtxt = calLabel(k) + ' (' + calDow(k) + ')';
+    var head = '', rows = [], foot = '', go = '', prog = '';
+    if(day){
+      var st = calStat(day);
+      head = dtxt + ' · ' + (calToday(k) ? '오늘 · ' : '') + day + '일차 ' + (CAL_SUB[day] || '');
+      prog = st.done + ' / ' + st.total + ' 완료';
+      rows = calRows(k);
+      if(!rows.length) rows.push('<div class="cal-empty">압축해서 보여 줄 일정이 없어요. ‘' + day + '일차로 이동’에서 전체를 보세요.</div>');
+      var tips = calTips(day);
+      if(tips.length) foot = '<div class="cal-act"><span>🎒</span><span>' + esc(tips.join(' · ')) + '</span></div>';
+      go = '<button class="cal-go" type="button" data-cal-tab="' + day + '">' + day + '일차로 이동 <i>›</i></button>';
+    } else if(pre){
+      head = dtxt + ' · ' + (CAL_PRE_SUB[k] || '');
+      rows = calRows(k);
+      foot = '<div class="cal-act"><span>🎒</span><span>' + esc(CAL_PRE_TIP[k] || '') + '</span></div>';
+      go = '<button class="cal-go" type="button" data-cal-tab="prep">준비·지출로 이동 <i>›</i></button>';
+    } else {
+      /* 일정이 없는 날 — 다른 날 일정을 끌어다 보여 주지 않고, 그날의 빈 상태만 둔다 */
+      head = dtxt + (calToday(k) ? ' · 오늘' : '');
+      rows = ['<div class="cal-empty">등록된 여행 일정이 없어요</div>'];
+      if(k < '2026-12-08') go = '<button class="cal-go" type="button" data-cal-tab="prep">준비·지출로 이동 <i>›</i></button>';
+    }
+    calSum.innerHTML =
+      '<div class="cal-sum-h"><div class="d"><b>' + esc(head) + '</b>' +
+      (prog ? '<span>' + esc(prog) + '</span>' : '') + '</div>' + go + '</div>' +
+      '<div class="cal-list">' + rows.join('') + '</div>' + foot;
+  }
+
+  function calPaint(){
+    if(!calGrid || !calEl || calEl.hidden) return;
+    var sel = calSel || '2026-12-08';
+    var first = new Date(CAL_YEAR, CAL_MONTH - 1, 1);
+    var lead = first.getDay();
+    var dim = new Date(CAL_YEAR, CAL_MONTH, 0).getDate();
+    var total = Math.ceil((lead + dim) / 7) * 7;
+    var todayK = calK(new Date());
+    var html = '';
+    for(var i = 0; i < total; i++){
+      var d = new Date(CAL_YEAR, CAL_MONTH - 1, 1 - lead + i);
+      var k = calK(d);
+      var inM = d.getMonth() === CAL_MONTH - 1;
+      var cls = 'cal-d', sub = '';
+      if(CAL_TRIP[k]){
+        var st = calStat(CAL_TRIP[k]);
+        cls += ' trip';
+        if(st.total && st.done === st.total) cls += ' all';
+        sub = '<span class="p">' + st.done + '/' + st.total + '</span>';
+      } else if(CAL_PRE[k]){
+        cls += ' pre';
+        sub = '<span class="dot"></span>';
+      }
+      if(CAL_DL[k]) cls += ' dl';
+      if(k === todayK) cls += ' today';
+      if(k === sel) cls += ' sel';
+      if(!inM) cls += ' out';
+      html += '<button class="' + cls + '" type="button" data-cal="' + k + '"' +
+        (inM ? '' : ' disabled tabindex="-1" aria-hidden="true"') +
+        ' aria-label="' + (inM ? calLabel(k) + ' ' + calDow(k) + '요일' : '') + '">' +
+        '<span class="n">' + d.getDate() + '</span>' + sub + '</button>';
+    }
+    calGrid.innerHTML = html;
+    calSummary(sel);
+  }
+
+  function calRefresh(){ if(calEl && !calEl.hidden) calPaint(); }
+
+  function calGo(tab, key){
+    calClose();
+    show(tab, true);
+    if(!key) return;
+    setTimeout(function(){
+      var el = null;
+      try{ el = document.querySelector('[data-key="' + key + '"]'); }catch(e){ el = null; }
+      if(!el) return;
+      try{ el.scrollIntoView({behavior:'smooth', block:'center'}); }catch(e){ el.scrollIntoView(); }
+      el.classList.add('flash');
+      setTimeout(function(){ el.classList.remove('flash'); }, 1800);
+    }, 70);
+  }
+
+  function calOpen(){
+    if(!calEl) return;
+    var t = calK(new Date());
+    calSel = calIsDate(t) ? t : '2026-12-08';   /* 오늘(12월) 우선, 12월 밖이면 12/8 */
+    calEl.hidden = false;
+    if(calBtn) calBtn.setAttribute('aria-expanded', 'true');
+    lockPage();
+    calPaint();
+    var body = calEl.querySelector('.cal-body');
+    if(body) body.scrollTop = 0;
+  }
+  function calClose(){
+    if(!calEl) return;
+    calEl.hidden = true;
+    if(calBtn) calBtn.setAttribute('aria-expanded', 'false');
+    lockPage();
+  }
+
+  if(calBtn) calBtn.addEventListener('click', function(e){ e.preventDefault(); calOpen(); });
+  if(calBg) calBg.addEventListener('click', calClose);
+  if(calCloseBtn) calCloseBtn.addEventListener('click', function(e){ e.preventDefault(); calClose(); });
+  if(calEl) calEl.addEventListener('click', function(e){
+    var t = e.target;
+    if(!t || !t.closest) return;
+    var go = t.closest('[data-cal-tab]');
+    if(go){ e.preventDefault(); calGo(go.getAttribute('data-cal-tab'), go.getAttribute('data-cal-key') || ''); return; }
+    var dd = t.closest('[data-cal]');
+    if(dd){ e.preventDefault(); calSel = dd.getAttribute('data-cal'); calPaint(); }
+  });
+
   document.addEventListener('keydown', function(e){
     if(e.key !== 'Escape') return;
+    if(calEl && !calEl.hidden){ calClose(); return; }
     if(ivvEl && !ivvEl.hidden){ ivClose(); return; }
     if(qrvEl && !qrvEl.hidden){ qrViewClose(); return; }
     if(qrEl && !qrEl.hidden){ qrClose(); return; }
