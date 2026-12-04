@@ -90,6 +90,8 @@
       el.textContent = '여행 완료';
       el.className = 'dday done';
     }
+    var chk = document.getElementById('chkDday');
+    if(chk) chk.textContent = el.textContent;
   }
 
   var saved = null;
@@ -102,7 +104,8 @@
   }
 
   /* -------------------- 노션 연동 -------------------- */
-  var BADGE = {'교통':['i-trans','b-trans','교통'],'식사':['i-meal','b-meal','식사'],'간식':['i-snack','b-snack','간식'],
+  /* 유형 배지 — 카드에는 이모지 없이 글자만 (노션 제목 이모지는 앱과 별개로 유지) */
+  var BADGE = {'교통':['i-trans','b-trans','전철'],'식사':['i-meal','b-meal','식사'],'간식':['i-snack','b-snack','간식'],
                '명소':['i-sight','b-sight','명소'],'쇼핑':['i-shop','b-shop','쇼핑'],'숙소':['i-stay','b-stay','숙소']};
 
   function esc(s){
@@ -180,10 +183,11 @@
     var title = cleanTitle(it);
     var bg = BADGE[it.type] || ['i-sight','b-sight', it.type || ''];
     var cls = bg[0], bcls = bg[1], label = bg[2];
+    if(it.type === '교통' && (raw.indexOf('이스타') >= 0 || raw.indexOf('대한항공') >= 0)) label = '항공';
     if(raw.indexOf('클리닉') >= 0){ cls = 'i-clinic'; bcls = 'b-clinic'; label = '클리닉'; }
     var tags = '';
     if(raw.indexOf('[선택') >= 0) tags += '<span class="tag">선택</span>';
-    if(/예약번호|예약완료/.test(it.memo || '')) tags += '<span class="tag">예약</span>';
+    if(it.resv) tags += '<span class="tag">예약</span>';   /* 노션 `예약` 프로퍼티가 켜진 행만 */
     var link = '';
     if(it.arr){
       link = '<a class="maplink" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=' +
@@ -570,7 +574,7 @@
   var toastT = null;
 
   function lockPage(){
-    var on = (sh && !sh.hidden) || (qrEl && !qrEl.hidden) || (qrvEl && !qrvEl.hidden);
+    var on = (sh && !sh.hidden) || (qrEl && !qrEl.hidden) || (qrvEl && !qrvEl.hidden) || (ivvEl && !ivvEl.hidden);
     document.documentElement.classList.toggle('lock', !!on);
   }
 
@@ -611,9 +615,32 @@
 
   function hostOf(u){ try{ return new URL(u).host.replace(/^www\./, ''); }catch(e){ return ''; } }
 
+  /* 사진은 버튼으로 그린다 — 탭하면 화면 가득 보기(#ivv)로 열린다. 사진 안에서 240% 확대하던
+     예전 방식은 잘린 그림만 보여서 깨진 것처럼 보였다. */
+  function shotHtml(b){
+    var src = b.src || '';
+    return '<button class="shot" type="button" data-iv="img" data-src="' + esc(src) + '" data-nm="' + esc(b.name || '사진') +
+           '" aria-label="' + esc((b.name || '사진') + ' 크게 보기') + '">' +
+           '<img loading="lazy" src="' + esc(src) + '" alt="' + esc(b.name || '사진') + '">' +
+           '<i class="shot-z" aria-hidden="true">🔍</i></button>';
+  }
+
+  /* 노션 PDF 첨부는 페이지 그림으로 실려 온다(pd_*.webp) — 탭하면 넘겨 보는 뷰어로 열린다. */
+  function pdfHtml(b){
+    var pages = b.pages || [];
+    var n = pages.length || Number(b.n) || 0;
+    if(!n) return '<div class="lk2"><span class="th">📄</span><span class="lb"><b>' + esc(b.name || '첨부 PDF') +
+                 '</b><span>PDF — 위의 ‘노션에서 열기’에서 열 수 있어요</span></span></div>';
+    return '<button class="lk2 pdfc" type="button" data-iv="pdf" data-pages="' + esc(pages.join('|')) + '" data-nm="' +
+           esc(b.name || '첨부 PDF') + '" aria-label="' + esc((b.name || '첨부 PDF') + ' ' + n + '페이지 열기') + '">' +
+           '<span class="th">📄</span><span class="lb"><b>' + esc(b.name || '첨부 PDF') + '</b><span>PDF · ' + n +
+           '페이지 — 탭해서 읽기</span></span><i class="go" aria-hidden="true">›</i></button>';
+  }
+
   function nbHtml(b){
     b = b || {};
-    if(b.k === 'img') return '<div class="shot"><img loading="lazy" src="' + esc(b.src || '') + '" alt="' + esc(b.name || '') + '"></div>';
+    if(b.k === 'img') return shotHtml(b);
+    if(b.k === 'pdf') return pdfHtml(b);
     if(b.k === 'imgnote') return '<div class="lk2"><span class="th">🖼️</span><span class="lb"><b>' + esc(b.name || '사진') + '</b><span>새로 올린 사진 — 위의 ‘노션에서 열기’로 보세요</span></span></div>';
     if(b.k === 'link'){
       var pl = PLAT[b.p] || PLAT.web;
@@ -622,7 +649,7 @@
       return '<a class="lk2" href="' + esc(b.url || '') + '" target="_blank" rel="noopener"><span class="th">' + th + '</span>' +
              '<span class="lb"><b>' + esc(b.title || pl[1]) + '</b><span>' + esc(sub) + '</span></span></a>';
     }
-    if(b.k === 'file') return '<div class="lk2"><span class="th">📎</span><span class="lb"><b>' + esc(b.name || '첨부 파일') + '</b><span>노션 파일 — 위의 ‘노션에서 열기’로 보세요</span></span></div>';
+    if(b.k === 'file') return '<div class="lk2"><span class="th">📎</span><span class="lb"><b>' + esc(b.name || '첨부 파일') + '</b><span>첨부 파일 — 위의 ‘노션에서 열기’에서 받을 수 있어요</span></span></div>';
     if(b.k === 'h') return '<div class="nb-ti">' + esc(b.t || '') + '</div>';
     if(b.k === 'p' || b.k === 'li'){
       /* 전화번호(tel:) 같은 http 가 아닌 마크다운 링크는 글자만 남긴다 */
@@ -666,6 +693,123 @@
     return '';
   }
 
+  /* 상세 본문의 사진·PDF 를 화면 가득 열기 ============================ */
+  var ivvEl = document.getElementById('ivv'), ivvIm = document.getElementById('ivvim'),
+      ivvNm = document.getElementById('ivvnm'), ivvPg = document.getElementById('ivvpg'),
+      ivvX = document.getElementById('ivvx'), ivvPrev = document.getElementById('ivvprev'),
+      ivvNext = document.getElementById('ivvnext'), ivvTip = document.getElementById('ivvtip');
+  var iv = {srcs: [], i: 0, nm: '', s: 1, x: 0, y: 0};
+  var ivg = {dist: 0, s0: 1, px: 0, py: 0, x0: 0, y0: 0, moved: false, lastTap: 0, tapT: null, tx: 0};
+
+  function ivApply(){
+    if(!ivvIm) return;
+    if(iv.s <= 1){ iv.s = 1; iv.x = 0; iv.y = 0; }
+    ivvIm.style.transform = 'translate3d(' + iv.x + 'px,' + iv.y + 'px,0) scale(' + iv.s + ')';
+    if(ivvEl) ivvEl.classList.toggle('zoomed', iv.s > 1);
+  }
+  function ivReset(){
+    clearTimeout(ivg.tapT);
+    iv.s = 1; iv.x = 0; iv.y = 0; ivg.dist = 0; ivg.moved = false;
+    ivApply();
+  }
+  function ivPaint(){
+    if(!ivvIm) return;
+    ivvIm.src = iv.srcs[iv.i] || '';
+    ivvIm.alt = iv.nm;
+    if(ivvNm) ivvNm.textContent = iv.nm;
+    if(ivvPg) ivvPg.textContent = iv.srcs.length > 1 ? (iv.i + 1) + ' / ' + iv.srcs.length : '';
+    var many = iv.srcs.length > 1;
+    if(ivvPrev) ivvPrev.hidden = !many;
+    if(ivvNext) ivvNext.hidden = !many;
+    if(ivvTip) ivvTip.textContent = many ? '좌우로 넘겨 보기 · 두 번 탭하면 확대' : '두 번 탭하면 확대돼요';
+  }
+  function ivOpen(btn){
+    var pages = String(btn.getAttribute('data-pages') || '').split('|').filter(function(x){ return !!x; });
+    var one = btn.getAttribute('data-src') || '';
+    iv.srcs = pages.length ? pages : (one ? [one] : []);
+    if(!iv.srcs.length || !ivvEl) return;
+    iv.nm = btn.getAttribute('data-nm') || '';
+    iv.i = 0;
+    ivPaint();
+    ivReset();
+    ivvEl.hidden = false;
+    lockPage();
+  }
+  function ivClose(){
+    if(!ivvEl) return;
+    ivReset();
+    ivvEl.hidden = true;
+    if(ivvIm) ivvIm.removeAttribute('src');
+    lockPage();
+  }
+  function ivGo(d){
+    if(iv.srcs.length < 2) return;
+    iv.i = (iv.i + d + iv.srcs.length) % iv.srcs.length;
+    ivPaint();
+    ivReset();
+  }
+  if(ivvX) ivvX.addEventListener('click', function(e){ e.preventDefault(); e.stopPropagation(); ivClose(); });
+  if(ivvPrev) ivvPrev.addEventListener('click', function(e){ e.preventDefault(); e.stopPropagation(); ivGo(-1); });
+  if(ivvNext) ivvNext.addEventListener('click', function(e){ e.preventDefault(); e.stopPropagation(); ivGo(1); });
+  if(ivvEl){
+    ivvEl.addEventListener('click', function(e){
+      if(e.target && e.target.closest && e.target.closest('.ivv-x, .ivv-nav, .ivv-ft')) return;
+      if(iv.s > 1) return;              /* 확대 중일 땐 탭으로 닫지 않는다 */
+      ivClose();
+    });
+    ivvEl.addEventListener('touchstart', function(e){
+      if(e.target && e.target.closest && e.target.closest('.ivv-x, .ivv-nav, .ivv-ft')) return;
+      ivg.moved = false;
+      if(e.touches.length === 2){
+        ivg.dist = Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
+        ivg.s0 = iv.s;
+      } else if(e.touches.length === 1){
+        ivg.px = e.touches[0].clientX; ivg.py = e.touches[0].clientY;
+        ivg.x0 = iv.x; ivg.y0 = iv.y; ivg.tx = e.touches[0].clientX;
+      }
+    }, {passive: true});
+    ivvEl.addEventListener('touchmove', function(e){
+      if(e.target && e.target.closest && e.target.closest('.ivv-x, .ivv-nav, .ivv-ft')) return;
+      if(e.touches.length === 2 && ivg.dist > 0){
+        e.preventDefault();
+        ivg.moved = true;
+        iv.s = Math.max(1, Math.min(5, ivg.s0 * (Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY) / ivg.dist)));
+        ivApply();
+      } else if(e.touches.length === 1 && iv.s > 1){
+        e.preventDefault();
+        var dx = e.touches[0].clientX - ivg.px, dy = e.touches[0].clientY - ivg.py;
+        if(Math.abs(dx) > 3 || Math.abs(dy) > 3) ivg.moved = true;
+        iv.x = ivg.x0 + dx; iv.y = ivg.y0 + dy;
+        ivApply();
+      }
+    }, {passive: false});
+    ivvEl.addEventListener('touchend', function(e){
+      if(e.target && e.target.closest && e.target.closest('.ivv-x, .ivv-nav, .ivv-ft')) return;
+      var t = (e.changedTouches && e.changedTouches[0]) || null;
+      /* 확대 안 된 상태의 좌우 스와이프 = 다음/이전 페이지 */
+      if(!ivg.moved && iv.s <= 1 && t){
+        var sw = t.clientX - ivg.tx;
+        if(Math.abs(sw) > 40) ivGo(sw < 0 ? 1 : -1);
+      }
+    }, {passive: true});
+    ivvIm && ivvIm.addEventListener('load', ivApply);
+    ivvIm && ivvIm.addEventListener('click', function(e){
+      e.stopPropagation();
+      if(ivg.moved){ return; }
+      var now = Date.now();
+      if(now - ivg.lastTap < 300){
+        clearTimeout(ivg.tapT);
+        ivg.lastTap = 0;
+        iv.s = iv.s > 1.1 ? 1 : 2.4;
+        if(iv.s === 1){ iv.x = 0; iv.y = 0; }
+        ivApply();
+        return;
+      }
+      ivg.lastTap = now;
+      if(iv.s <= 1.05){ clearTimeout(ivg.tapT); ivg.tapT = setTimeout(ivClose, 320); }
+    });
+  }
+
   function drawBlocks(d){
     var box = document.getElementById('nbbox');
     if(!box) return;
@@ -705,7 +849,11 @@
         var p = this.parentNode;
         if(!p) return;
         if(p.className && p.className.indexOf('th') === 0){ p.innerHTML = '<span>🔗</span>'; }
-        else { p.className = 'shot err'; p.textContent = '🖼️ 이미지를 못 불러왔어요'; }
+        else {
+          if(p.removeAttribute){ p.removeAttribute('data-iv'); p.removeAttribute('data-src'); }
+          p.className = 'shot err';
+          p.textContent = '🖼️ 이미지를 못 불러왔어요';
+        }
       });
     }
   }
@@ -974,21 +1122,19 @@
 
   document.addEventListener('keydown', function(e){
     if(e.key !== 'Escape') return;
+    if(ivvEl && !ivvEl.hidden){ ivClose(); return; }
     if(qrvEl && !qrvEl.hidden){ qrViewClose(); return; }
     if(qrEl && !qrEl.hidden){ qrClose(); return; }
     if(sh && !sh.hidden){ sh.hidden = true; lockPage(); }
   });
 
-  if(shbody) shbody.addEventListener('click', function(e){
-    var t = e.target;
-    if(t && t.tagName === 'IMG' && t.parentNode && t.parentNode.className && t.parentNode.className.indexOf('shot') === 0){
-      t.parentNode.classList.toggle('zoom');
-    }
-  });
+  /* 사진·PDF 탭은 위 document 클릭 위임([data-iv])이 받는다 */
 
   document.addEventListener('click', function(e){
     var t = e.target;
     if(!t || !t.closest) return;
+    var ivb = t.closest('[data-iv]');
+    if(ivb){ e.preventDefault(); ivOpen(ivb); return; }
     var q = t.closest('[data-qr]');
     if(q){ e.preventDefault(); qrOpen(); return; }
     if(t.closest('[data-pick]')){ e.preventDefault(); qrPick(+t.closest('[data-pick]').getAttribute('data-pick')); return; }
