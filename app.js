@@ -461,19 +461,27 @@
 
     var prows = document.getElementById('ex-personal-rows');
     if(prows){
-      prows.innerHTML = personal.map(function(r){
+      var anyTent = false;
+      var phtml = personal.map(function(r){
         var em = [];
         if(r.date){ var q = r.date.split('-'); em.push(Number(q[1]) + '/' + Number(q[2])); }
         if(r.users && r.users.length) em.push(r.users.join('·'));
+        if(/택1/.test(r.title || '')) anyTent = true;
         return '<div class="ex"><span class="ex-n">' + esc(r.title) +
                (em.length ? '<em>' + esc(em.join(' · ')) + '</em>' : '') +
                '</span><span class="ex-v">' + num(r.yen) + '엔</span></div>';
       }).join('');
+      if(anyTent) phtml += '<div class="ex"><span class="ex-n" style="color:var(--muted);font-size:12px">※ 택1 예정 금액은 합계에서 빼요</span></div>';
+      prows.innerHTML = phtml;
     }
     var pbox = document.getElementById('ex-personal');
     if(pbox) pbox.hidden = !personal.length;
+    /* 제목에 `택1`이 있는 개인 지출은 예상 금액만 보여 주고 합계에서는 뺀다(둘 중 하나만 결제) */
     var personalYen = 0;
-    for(var p = 0; p < personal.length; p++) personalYen += (personal[p].yen || 0);
+    for(var p = 0; p < personal.length; p++){
+      if(/택1/.test(personal[p].title || '')) continue;
+      personalYen += (personal[p].yen || 0);
+    }
     var pw = document.getElementById('ex-personal-won');
     if(pw) pw.textContent = '약 ' + won(Math.round(personalYen * RATE));
 
@@ -1135,21 +1143,23 @@
      개인 학업·사적인 일정은 이 앱(송이 님과 공유)에 넣지 않는다. */
   var CAL_PRE = {
     '2026-12-05': [
-      {tm:'18:00 전', tx:'MR.T 닛폰바시 47 최종 확정 · 무료취소 마감', tab:'prep', key:'osaka_prep_p04', tag:'마감'}
+      {tm:'확정', tx:'MR.T 닛폰바시 47 숙소 확정 완료 · 3박 255,431원', tab:'prep', key:'osaka_prep_p04', tag:'완료'}
     ],
     '2026-12-07': [
       {tm:'09:55', tx:'이스타 사전 체크인 · 좌석 선택', tab:'prep', key:'osaka_prep_p02', tag:'체크인'},
       {tm:'', tx:'eSIM 설치 · Suica 충전', tab:'prep', key:'osaka_prep_p03'}
     ]
   };
-  var CAL_PRE_SUB = {'2026-12-05':'숙소 마감', '2026-12-07':'출국 준비'};
+  var CAL_PRE_SUB = {'2026-12-05':'숙소 확정', '2026-12-07':'출국 준비'};
   var CAL_PRE_TIP = {'2026-12-05':'여권(사전 온라인 체크인용)', '2026-12-07':'여권 원본 · 충전 잔액 확인'};
   /* 예약별 무료취소 마감 — 여행 기간(12/8~11) 안에 끝나는 마감은 그날 요약 맨 위에 고정으로 적는다.
      (탭을 누르면 그 예약 카드로 바로 이동)  숙소 12/5 18:00 은 위 CAL_PRE 에 있다.
        · 이사리비 12/9 18:00 예약 → 변경·취소 12/9 00:00까지(= 12/8 밤 자정)
-       · 쿄 우나와 12/10 13:00 → 당일 05:59까지 무료취소(시스템 이용료 880엔 제외) */
+       · 쿄 우나와 12/10 13:00 → 당일 05:59까지 무료취소(시스템 이용료 880엔 제외)
+       · 와이즈 클리닉 12/10 17:30 → 웹 무료취소 12/8 19:30까지(이후 전화, 당일 3,000엔) */
   var CAL_DL = {
     '2026-12-08': [
+      {tm:'19:30', tx:'와이즈 클리닉 웹 무료취소 마감 (이후 전화·당일 3,000엔)', tab:'3', key:'osaka_done_42d526ad-ee2c-8113-aaaa-ceaec3a10b3a'},
       {tm:'~24:00', tx:'리키마루 로바타야키(이사리비) 무료취소 마감', tab:'2', key:'osaka_done_d6f526ad-ee2c-83e9-987f-815160563e39'}
     ],
     '2026-12-10': [
