@@ -185,6 +185,7 @@
     var bg = BADGE[it.type] || ['i-sight','b-sight', it.type || ''];
     var cls = bg[0], bcls = bg[1], label = bg[2];
     if(it.type === '교통' && (raw.indexOf('이스타') >= 0 || raw.indexOf('대한항공') >= 0)) label = '항공';
+    if(raw.indexOf('ATM') >= 0) label = 'ATM';
     if(raw.indexOf('클리닉') >= 0){ cls = 'i-clinic'; bcls = 'b-clinic'; label = '클리닉'; }
     var tags = '';
     if(raw.indexOf('[선택') >= 0) tags += '<span class="tag">선택</span>';
